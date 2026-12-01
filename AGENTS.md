@@ -20,6 +20,7 @@
 - Update `docs/PROJECT_CONTEXT.md` when a lasting project decision changes.
 - Never mark unfinished work as completed. Distinguish plans, verified facts, dataset-provided reports, and measured model results.
 - Never invent experiments, metrics, successful checks, or results. Record unavailable values as `Not measured` or `Not evaluated`, with a reason.
+- Keep documentation concise: record each fact once in the most relevant document, keep the current state at the top, use tables for results, and do not list actions that were not performed.
 
 ## Development Scope and Style
 
