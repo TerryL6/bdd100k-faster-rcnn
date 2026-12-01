@@ -14,12 +14,15 @@ from torchvision.transforms.functional import pil_to_tensor
 class BDD100KDataset(Dataset):
     """Return an RGB float32 image and a detection target with original COCO IDs."""
 
-    def __init__(self, data_root: str | Path, split: str):
+    def __init__(self, data_root: str | Path, split: str, *, train_augmentation=None):
         if split not in ("train", "val"):
             raise ValueError("Only the fixed 'train' and 'val' splits are supported.")
+        if split != "train" and train_augmentation is not None:
+            raise ValueError("Augmentation is allowed only for the training split.")
 
         self.data_root = Path(data_root)
         self.split = split
+        self.train_augmentation = train_augmentation
         self.image_dir = self.data_root / "images" / split
         self.coco = COCO(str(self.data_root / "annotations" / f"{split}.json"))
         self.image_ids = self.coco.getImgIds()
@@ -64,6 +67,8 @@ class BDD100KDataset(Dataset):
                 [annotation["iscrowd"] for annotation in annotations], dtype=torch.int64
             ),
         }
+        if self.train_augmentation is not None:
+            image_tensor, target = self.train_augmentation(image_tensor, target)
         return image_tensor, target
 
 
@@ -79,7 +84,7 @@ def make_dataloader(
     shuffle: bool = False,
     num_workers: int = 0,
 ) -> DataLoader:
-    """Build a CPU loader without resizing, augmentation, or dropping samples."""
+    """Build a CPU loader without resizing or dropping samples; the Dataset may augment."""
     return DataLoader(
         dataset,
         batch_size=batch_size,

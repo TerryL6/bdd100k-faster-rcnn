@@ -12,6 +12,7 @@ import numpy as np
 import torch
 
 from .dataset import BDD100KDataset, make_dataloader
+from .augmentation import TrainingAugmentation
 from .evaluate import evaluate
 from .model import REPO_ROOT, TORCH_HUB_DIR, WEIGHTS, build_model, get_transform_settings
 
@@ -65,8 +66,22 @@ def train_one_epoch(model, loader, optimizer, device, *, epoch=1, print_every=PR
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--resume", type=Path, help="Continue from latest.pth after increasing EPOCHS above.")
+    destination = parser.add_mutually_exclusive_group()
+    destination.add_argument("--resume", type=Path, help="Continue from latest.pth with a larger total epoch target.")
+    destination.add_argument("--output-dir", type=Path, help="New, nonexistent directory under outputs/training/.")
+    parser.add_argument("--epochs", type=int, default=EPOCHS, help="Total epoch target, including any resumed epochs (default: 10).")
+    parser.add_argument("--augmentation", choices=("none", "mild"), default="none",
+                        help="Training-only horizontal flip and mild brightness/contrast (default: none).")
     args = parser.parse_args()
+    if args.epochs < 1:
+        parser.error("--epochs must be positive.")
+    if args.output_dir:
+        output_dir = args.output_dir.resolve()
+        training_root = (REPO_ROOT / "outputs" / "training").resolve()
+        if output_dir == training_root or not output_dir.is_relative_to(training_root):
+            raise ValueError("New runs must use a new directory under outputs/training/.")
+        if output_dir.exists():
+            raise FileExistsError(f"Refusing to overwrite an existing run: {output_dir}")
     device = torch.device(DEVICE)
     if device.type == "cuda" and not torch.cuda.is_available():
         raise RuntimeError("CUDA is unavailable. Check the environment or change DEVICE above.")
@@ -75,7 +90,9 @@ def main():
     seed_everything(SEED)
 
     # 1. Read the existing fixed splits; the detector handles normalization and resizing.
-    train_dataset = BDD100KDataset(DATA_ROOT, "train")
+    augmentation = TrainingAugmentation() if args.augmentation == "mild" else None
+    train_dataset = (BDD100KDataset(DATA_ROOT, "train", train_augmentation=augmentation)
+                     if augmentation is not None else BDD100KDataset(DATA_ROOT, "train"))
     val_dataset = BDD100KDataset(DATA_ROOT, "val")
     train_loader = make_dataloader(train_dataset, batch_size=BATCH_SIZE, shuffle=True, num_workers=0)
     val_loader = make_dataloader(val_dataset, batch_size=VAL_BATCH_SIZE, shuffle=False, num_workers=0)
@@ -86,6 +103,9 @@ def main():
                 "device": DEVICE, "num_workers": 0, "transform": get_transform_settings(model.transform),
                 "optimizer": {"lr": LEARNING_RATE, "momentum": MOMENTUM,
                                                "weight_decay": WEIGHT_DECAY}}
+    # Baseline settings retain their historical identity. Never fill missing saved metadata.
+    if augmentation is not None:
+        settings["augmentation"] = augmentation.settings()
     optimizer = make_optimizer(model, settings["optimizer"])
     start_epoch, global_step, best_map, best_epoch = 1, 0, -1.0, 0
     history = []
@@ -104,8 +124,8 @@ def main():
         validate_resume_settings(saved, settings, categories)
         validate_resume_state(saved, len(train_loader))
         start_epoch = saved["epoch"] + 1
-        if EPOCHS < start_epoch or saved["global_step"] != saved["epoch"] * len(train_loader):
-            raise ValueError("Increase EPOCHS and keep the same training dataset on resume.")
+        if args.epochs < start_epoch or saved["global_step"] != saved["epoch"] * len(train_loader):
+            raise ValueError("Increase --epochs and keep the same training dataset on resume.")
         model.load_state_dict(saved["model_state_dict"])
         optimizer.load_state_dict(saved["optimizer_state_dict"])
         global_step, best_map, best_epoch = saved["global_step"], saved["best_mAP"], saved["best_epoch"]
@@ -123,18 +143,36 @@ def main():
         restore_rng_state(saved["rng_state"])
         del saved
     else:
-        output_dir = REPO_ROOT / "outputs" / "training" / datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+        if not args.output_dir:
+            output_dir = REPO_ROOT / "outputs" / "training" / datetime.now().strftime("%Y%m%d_%H%M%S_%f")
         output_dir.mkdir(parents=True, exist_ok=False)
+    run_config = {
+        "target_epochs": args.epochs,
+        "settings": settings,
+        "augmentation": augmentation.settings() if augmentation is not None else {"name": "none"},
+        "validation_augmentation": {"name": "none"},
+        "initialization": {"weights": f"{WEIGHTS.__class__.__name__}.{WEIGHTS.name}",
+                           "weights_url": WEIGHTS.url, "new_head_classes": 11,
+                           "fresh_run_uses_cached_weights": True},
+        "resume_checkpoint": str(args.resume.resolve()) if args.resume else None,
+        "train_images_per_epoch": len(train_dataset),
+        "val_images_per_epoch": len(val_dataset),
+        "optimizer_steps_per_epoch": len(train_loader),
+        "selection_metric": "full_validation_bbox_mAP_50_95",
+    }
+    (output_dir / "run_config.json").write_text(
+        json.dumps(run_config, indent=2, allow_nan=False) + "\n", encoding="utf-8")
     write_history(output_dir / "history.csv", history)
-    print(f"Run: {output_dir}\nTrain images={len(train_dataset)}, validation images={len(val_dataset)}", flush=True)
+    print(f"Run: {output_dir}\nTrain images={len(train_dataset)}, validation images={len(val_dataset)}"
+          f"\nTarget epochs={args.epochs}, training augmentation={args.augmentation}", flush=True)
     if args.resume:
         displayed_best = best_source or {"checkpoint": str(output_dir / "best.pth"),
                                          "epoch": best_epoch, "mAP": best_map}
         print(f"Resume: completed_epoch={start_epoch - 1} global_step={global_step} "
-              f"next_epoch={start_epoch} target_epoch={EPOCHS}\nBest source: {displayed_best}", flush=True)
+              f"next_epoch={start_epoch} target_epoch={args.epochs}\nBest source: {displayed_best}", flush=True)
 
     # 3. Train a complete epoch, evaluate validation, and save the results.
-    for epoch in range(start_epoch, EPOCHS + 1):
+    for epoch in range(start_epoch, args.epochs + 1):
         training = train_one_epoch(model, train_loader, optimizer, device, epoch=epoch)
         global_step += training["steps"]
         validation, predictions = evaluate(model, val_loader, val_dataset, device)
@@ -161,6 +199,7 @@ def main():
         write_history(output_dir / "history.csv", history)
         validation["epoch"] = epoch
         validation["best_model"] = best_source
+        validation["training_settings"] = settings
         for name, value in (("validation.json", validation), ("predictions.json", predictions)):
             (output_dir / name).write_text(json.dumps(value, indent=2, allow_nan=False) + "\n", encoding="utf-8")
         print(f"epoch={epoch} mean_loss={training['total_loss']:.4f} "
@@ -172,6 +211,8 @@ def main():
 def validate_resume_settings(saved, settings, categories):
     if saved["settings"].get("transform") != settings["transform"]:
         raise ValueError("Checkpoint preprocessing differs or is missing. Start a fresh run without --resume.")
+    if saved["settings"].get("augmentation") != settings.get("augmentation"):
+        raise ValueError("Checkpoint augmentation differs or is missing. Keep the same --augmentation policy on resume.")
     if saved["settings"] != settings or saved["categories"] != categories:
         raise ValueError("Keep training settings and categories unchanged on resume; only EPOCHS may increase.")
 

@@ -183,7 +183,7 @@ class ContinuationTests(unittest.TestCase):
         with ExitStack() as local:
             for name, value in (("REPO_ROOT", self.root), ("DEVICE", "cpu"), ("EPOCHS", 10),
                                 ("TORCH_HUB_DIR", cache.parent.parent),
-                                ("WEIGHTS", SimpleNamespace(url="https://invalid/synthetic.pth")),
+                                ("WEIGHTS", SimpleNamespace(url="https://invalid/synthetic.pth", name="COCO_V1")),
                                 ("DATA_ROOT", self.root / "unread_synthetic_data")):
                 local.enter_context(patch.object(train, name, value))
             factory = local.enter_context(patch.object(train, "BDD100KDataset", side_effect=SyntheticDataset))

@@ -1,8 +1,45 @@
 # BDD100K Faster R-CNN Baseline
 
-Train and evaluate Torchvision Faster R-CNN ResNet50-FPN on the supplied fixed BDD100K subset. Normal training uses Torchvision's default aspect-preserving 800/1333 input rule and native batch padding/ROI pooling. The user completed four independent experiments and one continuation branch from the old five-epoch run through epoch 10. The inherited epoch-4 mAP 0.25544452083836444 remains the highest observed validation result. All runs are preserved; final baseline selection is pending. Synthetic checks and historical preparation plans are separate from measured results.
+Train and evaluate Torchvision Faster R-CNN ResNet50-FPN on the supplied fixed BDD100K subset. Normal training uses Torchvision's default aspect-preserving 800/1333 input rule and native batch padding/ROI pooling. The user completed five independent experiments and one continuation branch from the old five-epoch run through epoch 10. The augmentation run's epoch-8 mAP 0.2565383097396621 is now the highest observed validation result, slightly above the original epoch-4 reference 0.25544452083836444. All runs are preserved; final baseline selection is pending. Synthetic checks and historical preparation plans are separate from measured results.
+
+## Completed Augmentation Comparison (2026-11-08)
+
+The user completed all ten epochs / 35,000 updates in `outputs/training/20261108_aug_flip_bc_10ep/`. Configuration matches the prepared independent initialization, augmentation and unchanged recipe. CPU checkpoint inspection confirms `best.pth` is epoch 8 / step 28,000; `latest.pth`, `validation.json` and `predictions.json` are epoch 10 / step 35,000.
+
+| Model | Selected epoch | mAP50-95 | AP50 | AP75 |
+|---|---:|---:|---:|---:|
+| Original baseline reference | 4 | 0.25544452083836444 | 0.5170826995660548 | 0.21488694482832407 |
+| Unaugmented independent ten-epoch run | 7 | 0.2519508348597597 | 0.5155850158288147 | 0.2030129302252958 |
+| Augmentation best | 8 | 0.2565383097396621 | 0.5092643787078364 | 0.22867297271462705 |
+| Augmentation latest | 10 | 0.23906873377249918 | 0.48519332201008036 | 0.2081420344137761 |
+
+Relative to the original reference, best mAP gains only 0.1093788901297632 percentage points; AP50 loses 0.781832085821843 points and AP75 gains 1.3786027886302983 points. The best mAP is 0.45874748799023535 points above the other independent unaugmented ten-epoch run. These are small single-run comparisons, not established repeatable augmentation gains. Late validation declined despite decreasing training loss. Epoch-8 per-class/size/recall detail and predictions were not retained separately; current detailed JSON is epoch 10. Condition results remain `Not measured`, test `Not evaluated`, and training duration `Not measured`. This review reads saved artifacts only and does not run training/inference/scoring. See [Experiment Log](docs/EXPERIMENT_LOG.md).
+
+## Historical Augmentation Preparation (2026-11-08)
+
+Code preparation is complete; training is **Not started**. The independent experiment uses ten full epochs from cached COCO_V1 weights and a new 11-output head, without resuming an old checkpoint. The original epoch-4 baseline remains mAP50-95 0.25544452083836444. No new performance or duration has been measured.
+
+Enable `--augmentation mild` explicitly: horizontal flip probability 0.5, followed by an independent probability 0.5 of `ColorJitter(brightness=0.1, contrast=0.1)`. Brightness and contrast factors are independently sampled from [0.9, 1.1], with random operation order. No saturation/hue change is enabled. A flip uses `x1'=W-x2, x2'=W-x1` for continuous pixel-edge boxes. Augmentation runs only on training tensors before model-internal preprocessing; validation rejects training augmentation. Source files and splits are unchanged.
+
+The user manually executed the command below for the completed run. It was not executed by the assistant. Its output directory now exists, so this is a historical launch record:
+
+```powershell
+& .\.venv\Scripts\python.exe -m src.train --epochs 10 --augmentation mild --output-dir .\outputs\training\20261108_aug_flip_bc_10ep
+```
+
+Every epoch trains all 7,000 images (3,500 updates) and validates all 1,000 images; ten epochs mean 35,000 updates if completed. Retain native 800/1333 resize, batches 2/2, constant SGD 0.005/0.9/0.0005, seed 42, workers 0, `cuda:0`, float32 and score/NMS/max detections 0.05/0.5/100. No scheduler, warmup, AMP or crop is added. Select best by full-validation mAP50-95; this jointly tests the augmentation policy, not the separate effect of each component.
+
+`--augmentation none` remains the default baseline path. `--output-dir` must be a nonexistent directory below this project's `outputs/training/` and cannot be combined with `--resume`. New runs save `run_config.json`; augmented checkpoints save the complete policy under `settings.augmentation`, and validation reports include `training_settings`. For a later continuation of this experiment, use `--resume <run>/latest.pth --augmentation mild --epochs <larger-total-target>`. Only the epoch target may increase. Missing/different augmentation metadata is rejected for augmented resume; baseline settings retain their historical identity without silently adding saved fields. Existing transform/category/history/best/SGD/RNG checks remain active.
+
+Verification passed: 34 targeted CPU synthetic tests across augmentation, Dataset geometry, training/resume, continuation and model-transform modules, plus syntax and training CLI-help checks. This includes nine new tests and a ten-epoch tiny-model flow with stub validation; it is not a real detector run or a measured experiment. All 32 protected existing training-artifact/cache/contract files retained their SHA-256, sizes and modification times. See [Current Status](docs/CURRENT_STATUS.md) for scope and limits. Preparation is not authorization for assistant-executed training, real-model inference/scoring/benchmarking, test access, dependency installation/download, publication, report edits or cloud migration.
 
 ## Start Here
+
+A [validation prediction handoff ZIP](outputs/handoff/20261107_epoch4_validation/faster_rcnn_epoch4_validation.zip) is prepared for the team's initial comparison on 2026-11-07. It includes `prediction_val.json` (an exact copy of the epoch-4 best predictions), actual inference configuration and provenance notes. The existing export remains 100 detections per image, score threshold 0.05 and NMS IoU 0.5; it has not been regenerated with a 300-box limit. All 1,000 validation IDs and 69,740 prediction rows are preserved. See the [handoff README](outputs/handoff/20261107_epoch4_validation/README.md). Preparation ran no inference/training/scoring and has not sent files externally.
+
+The Faster R-CNN material has been inserted into a separate [LaTeX report source](outputs/latex_report_20261021_faster_rcnn/main.tex), preserving the supplied original and teammate sections. Content and numbers have been reviewed. PDF compilation/layout remains unverified because the supplied source references a missing `style.sty`; use the original complete template project for the final compilation check.
+
+Condition analysis of the retained epoch-4 best is complete in `outputs/condition_evaluation/20261021_150421_745134_epoch4_best/`. The [readable condition summary](outputs/condition_evaluation/20261021_150421_745134_epoch4_best/condition_summary.md) and [summary CSV](outputs/condition_evaluation/20261021_150421_745134_epoch4_best/condition_summary.csv) preserve standard COCO mAP and add the fixed-four-class `mAP_major4` supplement; the [English report insert draft](outputs/condition_evaluation/20261021_150421_745134_epoch4_best/faster_rcnn_report_draft.md) is ready for review while the original PDF is unchanged. Analysis reuses the saved 69,740 predictions for full validation plus five supplied subsets, with no new inference or training. Relative to clear daytime, major4 changes are night -16.22%, dawn/dusk -5.14%, rainy -16.96% and overcast +3.21%. These overlapping groups differ in size/class distribution; the differences are descriptive and do not establish weather's causal effect. No final baseline or new training recipe is selected; test remains `Not evaluated`.
 
 The old five-epoch run's epoch-4 best checkpoint has now completed one separately authorized full-validation pass. See the [readable validation summary](outputs/evaluation/20261021_143617_089705_epoch4_best/validation_summary.md); the same separate directory contains raw JSON/CSV, predictions and source/integrity records. The pass covered all 1,000 validation images and exported 69,740 predictions. Its mAP/AP50/AP75 exactly reproduce the original 0.25544452083836444 / 0.5170826995660548 / 0.21488694482832407. Previously missing epoch-4 per-category/size/recall details are now available in this separate directory. This is checkpoint evaluation, with zero training updates and no new baseline or recipe selection.
 
@@ -30,7 +67,7 @@ The input decision was made after inspecting the lower 640 result. Main comparis
 
 ## Completed Experiments
 
-The first two and fourth runs used aspect-preserving short-edge target 800, long-edge limit 1333 and batch padding to multiples of 32. The third used aspect-preserving resize and right/bottom padding to a fixed 640 x 640 canvas.
+The first two, fourth and fifth independent runs used aspect-preserving short-edge target 800, long-edge limit 1333 and batch padding to multiples of 32. The third used aspect-preserving resize and right/bottom padding to a fixed 640 x 640 canvas. The fifth adds the recorded train-only mild augmentation policy.
 
 | Run under `outputs/training/` | Completed epochs / updates | Best validation mAP | Best / latest epoch |
 |---|---:|---:|---:|
@@ -39,8 +76,9 @@ The first two and fourth runs used aspect-preserving short-edge target 800, long
 | `20261021_002448_944703` | 10 / 35,000 | 0.17773109411680846 | 4 / 10 |
 | `20261021_022856_226381` | 10 / 35,000 | 0.2519508348597597 | 7 / 10 |
 | `20261021_legacy5_to_epoch10` (continuation) | 10 / 35,000 total; 5 / 17,500 new | 0.25544452083836444 (inherited) | 4 / 10 |
+| `20261108_aug_flip_bc_10ep` | 10 / 35,000 | 0.2565383097396621 | 8 / 10 |
 
-The continuation row inherits the five-epoch parent's first five history rows and best checkpoint; it is not another independent experiment. Across the four independent runs and five newly continued epochs, 31 complete validation cycles were executed, without counting inherited history twice.
+The continuation row inherits the five-epoch parent's first five history rows and best checkpoint; it is not another independent experiment. Across the five independent runs and five newly continued epochs, 41 training-associated complete validation cycles were executed, without counting inherited history twice. The separately authorized epoch-4 checkpoint evaluation remains an additional validation pass.
 
 Five-epoch best: `best.pth` is epoch 4 / step 14,000, AP50 0.5170826995660548 and AP75 0.21488694482832407. The original training directory's `latest.pth`, `validation.json` and `predictions.json` remain epoch 5 / step 17,500, mAP 0.23822375438048712. Those latest files must not be presented as best-model output. Intermediate detailed reports were overwritten during training; the separate epoch-4 evaluation above now supplies new per-class/size/recall results and predictions without replacing original files. See [Experiment Log](docs/EXPERIMENT_LOG.md) for every epoch and the new validation pass.
 
@@ -52,11 +90,12 @@ Completed old-five-epoch continuation: epoch-6-to-10 mAP values are 0.2464070457
 
 ## Read the Code
 
-Training and model inference are in four files, with scoring delegated to the supplied team script:
+Training and model inference use the following modules, with scoring delegated to the supplied team script:
 
 | File | Responsibility |
 |---|---|
 | [src/dataset.py](src/dataset.py) | Read the fixed train/val COCO data; detection collation and DataLoader |
+| [src/augmentation.py](src/augmentation.py) | Training-only synchronized horizontal flips and mild brightness/contrast policy |
 | [src/model.py](src/model.py) | Official COCO_V1 weights, new 11-class head and default preprocessing; optional historical square helpers |
 | [src/train.py](src/train.py) | Settings, `train_one_epoch()`, the epoch loop, and small save/resume helpers |
 | [src/prepare_continuation.py](src/prepare_continuation.py) | Explicit CPU-only preparation of the audited legacy five-epoch branch; never trains |
@@ -115,9 +154,11 @@ For a completed run's exported predictions, the team's CLI can score full valida
 & .\.venv\Scripts\python.exe evaluate_team.py --root data/bdd100k_subset_10k --predictions outputs/training/<run>/predictions.json --split val --output outputs/training/<run>/team_validation.json
 ```
 
-The standalone full-validation/condition CLI above has not been run; per-epoch full-validation scoring completed inside training for all four independent experiments and the five added continuation epochs. The trainer's `predictions.json` belongs to the latest evaluated epoch, as identified in `validation.json`, and is not necessarily from `best.pth`. The shared CLI emits JSON and CSV. It applies no extra confidence filter or box clipping; model-side candidate export rules must be agreed across the group. Current Faster R-CNN thresholds remain unchanged and recorded. Condition analysis remains pending.
+The shared full-validation/condition scoring has now run once on the separately exported epoch-4 best predictions, scoring all validation and five fixed subsets on CPU. Earlier per-epoch validation and latest JSON identities remain unchanged. The trainer's `predictions.json` belongs to the latest evaluated epoch, as identified in `validation.json`, and is not necessarily from `best.pth`. The shared evaluator applies no extra confidence filter or box clipping; model-side export rules still need group agreement. Current Faster R-CNN thresholds remain unchanged.
 
-The shared script includes a test option for future final evaluation, but training never invokes it. Test data must remain unused for selection/tuning until model and parameters are fixed. No full condition or test evaluation has been run. No prediction visualization is generated.
+The supplemental `mAP_major4` is the mean AP of exactly `person`, `car`, `traffic light` and `traffic sign`, all present in every scored group. Standard COCO mAP remains the primary recorded metric. Signed relative change is `100 * (condition - clear_daytime) / clear_daytime`; positive means improvement. Separately named relative drop reverses that numerator, while drop in percentage points is `100 * (clear_daytime - condition)`. Shared `mAP_drop_vs_clear_daytime` remains its original 0-1 absolute difference. `val_all` has no derived relative comparison. COCO AR must not be relabeled as the teammate report's YOLO precision/recall.
+
+The shared script includes a test option for future final evaluation, but training never invokes it. Test data must remain unused for selection/tuning until model and parameters are fixed. Validation condition scoring is complete; test remains `Not evaluated`. The condition chart plots saved scores, with no image-level prediction visualization generated.
 
 ## Development Checks and Records
 
@@ -127,7 +168,7 @@ The older `src/check_data.py`, `src/check_model.py`, `src/check_training.py`, an
 & .\.venv\Scripts\python.exe -m unittest discover -s tests -v
 ```
 
-The historical 640 preparation passed 32 synthetic tests; default-input restoration passed 34. Both subsequent user-run experiments are recorded above, and their documentation-only artifact review did not rerun that historical suite. The current continuation preparation passed **41 synthetic CPU tests** with CUDA hidden, compilation of `src` / `tests` and both CLI help commands. Independent CPU `weights_only=True` disk roundtrips preserved every original checkpoint key/state value except the two evidenced settings additions and new lineage fields: each checkpoint retained 295 finite model tensors, 72 finite nonzero momentum buffers and all four RNG families including one saved CUDA state. All twenty original artifacts across the four completed experiments retained identical SHA-256, sizes and modification times. Train/val annotations and mapping confirm 7,000 / 1,000 images and unchanged categories; no source image was decoded and no new dataset hash audit is claimed. Cached official weights exist (167,502,836 bytes) but were not loaded or downloaded. No real Faster R-CNN was constructed/trained/inferred, no real-data scoring/benchmark/test access occurred, and CUDA restoration/bitwise trajectory was not executed.
+The historical 640 preparation passed 32 synthetic tests; default-input restoration passed 34. Both subsequent user-run experiments are recorded above, and their documentation-only artifact review did not rerun that historical suite. The historical continuation preparation passed **41 synthetic CPU tests** with CUDA hidden, compilation of `src` / `tests` and both CLI help commands. Independent CPU `weights_only=True` disk roundtrips preserved every original checkpoint key/state value except the two evidenced settings additions and new lineage fields: each checkpoint retained 295 finite model tensors, 72 finite nonzero momentum buffers and all four RNG families including one saved CUDA state. All twenty original artifacts across the four completed experiments retained identical SHA-256, sizes and modification times. Train/val annotations and mapping confirm 7,000 / 1,000 images and unchanged categories; no source image was decoded and no new dataset hash audit is claimed. Cached official weights exist (167,502,836 bytes) but were not loaded or downloaded. No real Faster R-CNN was constructed/trained/inferred, no real-data scoring/benchmark/test access occurred, and CUDA restoration/bitwise trajectory was not executed.
 
 See [Current Status](docs/CURRENT_STATUS.md), [Experiment Log](docs/EXPERIMENT_LOG.md), [Project Context](docs/PROJECT_CONTEXT.md), [Environment](docs/ENVIRONMENT.md), and [AGENTS.md](AGENTS.md). Reuse the environment; no dependency installation is needed.
 
