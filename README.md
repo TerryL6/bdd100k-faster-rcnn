@@ -2,7 +2,7 @@
 
 Train and evaluate Torchvision Faster R-CNN ResNet50-FPN on the supplied fixed BDD100K subset. Normal training uses Torchvision's default aspect-preserving 800/1333 input rule and native batch padding/ROI pooling. The user completed five independent experiments and one continuation branch from the old five-epoch run through epoch 10. The augmentation run's epoch-8 mAP 0.2565383097396621 is now the highest observed validation result, slightly above the original epoch-4 reference 0.25544452083836444. All runs are preserved; final baseline selection is pending. Synthetic checks and historical preparation plans are separate from measured results.
 
-**Cleanup in progress (branch `cleanup`, 2026-11-30).** The training recipe now lives in `src/config.py`; the abandoned 640 square-canvas helpers and the legacy-resume metadata checks were removed; new runs save `best.pth` without optimizer state. Recorded results are unaffected. Narrative sections below that mention `IMAGE_SIZE`, square-canvas helpers, legacy resume metadata or earlier test counts describe the pre-cleanup code (Git tag `pre-cleanup`) until the documentation rewrite in a later cleanup step.
+**Cleanup in progress (branch `cleanup`, 2026-11-30).** The training recipe now lives in `src/config.py`; the abandoned 640 square-canvas helpers and the legacy-resume metadata checks were removed; new runs save `best.pth` without optimizer state, keep the best epoch's report and predictions, and record all 12 COCO summary metrics per epoch; `python -m src.evaluate --checkpoint <path>` evaluates a saved checkpoint. Recorded results are unaffected. Narrative sections below that mention `IMAGE_SIZE`, square-canvas helpers, legacy resume metadata or earlier test counts describe the pre-cleanup code (Git tag `pre-cleanup`) until the documentation rewrite in a later cleanup step.
 
 ## Completed Augmentation Comparison (2026-11-08)
 
@@ -114,7 +114,8 @@ A new run uses `outputs/training/<timestamp>/`:
 - `latest.pth`: last completed training-and-validation epoch.
 - `best.pth`: highest complete-validation bbox mAP; earlier epochs win ties. Runs created after the cleanup store model weights and run metadata here, without optimizer/RNG state.
 - `run_config.json`: effective settings, target epochs and any resume source.
-- `history.csv`: one row per epoch with individual/total mean losses, LR, global step, mAP/AP50/AP75. Loss means are image-weighted batch means.
+- `history.csv`: one row per epoch with individual/total mean losses, LR, global step, mAP/AP50/AP75 and, for runs created after the cleanup, the other nine COCO summary metrics (size AP and recall). Loss means are image-weighted batch means.
+- `best_validation.json` and `best_predictions.json` (runs created after the cleanup): the report and predictions of the best epoch, written whenever `best.pth` improves.
 - `validation.json` and `predictions.json`: latest validation report and COCO predictions, overwritten after each completed validation. The report contains the epoch, all 12 COCO summary metrics, per-category AP/AP50/AP75 and counts, evaluator settings and model transforms/inference settings.
 
 To continue a run created after the cleanup, keep `src/config.py` and `--augmentation` unchanged and pass a larger total `--epochs`:
@@ -130,6 +131,14 @@ Resume requires the checkpoint's recorded settings (recipe, workers, augmentatio
 At preparation time the branch contained inherited epoch-5 `latest.pth`, epoch-4 `best.pth`, five-row `history.csv`, `continuation.json` and `checkpoint_verification.json`. The last two remain historical preparation records; their Prepared status does not describe the now-completed training. Current latest/history/report show epoch 10 / step 35,000 / ten history rows, with new validation/prediction JSON from epoch 10. The unchanged inherited best still identifies the parent's `best.pth` and hash because no new complete-validation mAP exceeded 0.25544452083836444. Both checkpoints retain `continuation` and `best_source`; validation `epoch` identifies the actual evaluated model independently of `best_model`. Parent JSON files remain epoch 5. The separately stored epoch-4 validation pass supplies best-model details without changing either training directory.
 
 Resume requires unchanged data/settings and workers 0. An incomplete epoch is replayed; the first epoch has no recovery point until validation completes. Batch-level/distributed/multi-worker resume and bitwise agreement across hardware/versions are unsupported. The original run did not record executed source/runtime/data hashes; evidenced metadata reconstruction cannot prove exact execution identity or bitwise CUDA trajectory. The trainer does not compare environment or data hashes, and deterministic algorithms are not forced.
+
+## Evaluate a Saved Checkpoint
+
+```powershell
+& .\.venv\Scripts\python.exe -m src.evaluate --checkpoint outputs/training/<run>/best.pth --subsets
+```
+
+This runs the full validation split once and writes a new `outputs/evaluation/<time>_<run>_<file>/` directory: `validation.json` (all metrics, per-class AP, settings, and the checkpoint path, SHA-256 and epoch) and `predictions.json`. `--subsets` adds `conditions.json` / `conditions.csv` for full validation and the five condition subsets, including `mAP_major4` (mean AP of person, car, traffic light, traffic sign) and its signed change from clear daytime. It reads the weights of any completed default-input run, but refuses the historical 640 run, whose input rule needs the code at Git tag `pre-cleanup`. The test split is not available here; it stays reserved until the final model is fixed.
 
 ## Dataset and Evaluation Rules
 
@@ -164,7 +173,7 @@ The shared script includes a test option for future final evaluation, but traini
 
 ## Development Checks and Records
 
-The early development checks (`src/check_data.py`, `src/check_model.py`, `src/check_training.py`, `configs/training_check.json`) and the one-time `src/prepare_continuation.py` with its tests were removed in the 2026-11-30 cleanup; they remain available at Git tag `pre-cleanup`. Normal training never depended on them, and their earlier local artifacts under `outputs/` are unchanged. After cleanup step 2, 28 synthetic tests in five modules (`test_data`, `test_model`, `test_train`, `test_evaluate`, `test_evaluate_team`) pass with the existing environment:
+The early development checks (`src/check_data.py`, `src/check_model.py`, `src/check_training.py`, `configs/training_check.json`) and the one-time `src/prepare_continuation.py` with its tests were removed in the 2026-11-30 cleanup; they remain available at Git tag `pre-cleanup`. Normal training never depended on them, and their earlier local artifacts under `outputs/` are unchanged. After cleanup step 3, 32 synthetic tests in five modules (`test_data`, `test_model`, `test_train`, `test_evaluate`, `test_evaluate_team`) pass with the existing environment:
 
 ```powershell
 & .\.venv\Scripts\python.exe -m unittest discover -s tests -v

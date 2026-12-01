@@ -7,12 +7,13 @@ Run from the repository root; the recipe lives in src/config.py:
 
 Each run directory receives run_config.json, latest.pth (full state for resume),
 best.pth (weights with the highest validation mAP; ties keep the earlier epoch),
-history.csv, and the latest epoch's validation.json and predictions.json.
+history.csv (losses and all 12 COCO summary metrics per epoch), the latest
+epoch's validation.json and predictions.json, and the best epoch's
+best_validation.json and best_predictions.json.
 """
 
 import argparse
 import csv
-import json
 import math
 import random
 from datetime import datetime
@@ -25,7 +26,7 @@ from .augmentation import TrainingAugmentation
 from .config import (BATCH_SIZE, DATA_ROOT, DEVICE, EPOCHS, LEARNING_RATE, MOMENTUM,
                      OUTPUT_ROOT, PRINT_EVERY, SEED, VAL_BATCH_SIZE, WEIGHT_DECAY)
 from .dataset import BDD100KDataset, make_dataloader
-from .evaluate import evaluate
+from .evaluate import METRICS, evaluate, write_json
 from .model import WEIGHTS_FILE, build_model, model_settings
 
 
@@ -126,17 +127,20 @@ def main(argv=None):
             best_map, best_epoch = score, epoch
         history.append({"epoch": epoch, "global_step": global_step, **training["losses"],
                         "total_loss": training["total_loss"], "lr": optimizer.param_groups[0]["lr"],
-                        "mAP": score, "AP50": metrics["bbox_AP50"], "AP75": metrics["bbox_AP75"]})
+                        **{name: metrics[key] for key, name in METRICS.items()}})
         checkpoint = {"epoch": epoch, "global_step": global_step, "best_mAP": best_map,
                       "best_epoch": best_epoch, "history": history, "settings": settings,
                       "categories": categories, "model_state_dict": model.state_dict(),
                       "optimizer_state_dict": optimizer.state_dict(), "rng_state": capture_rng_state()}
         save_checkpoint(output_dir / "latest.pth", checkpoint)
+        report = {"epoch": epoch, **validation}
+        files = {"validation.json": report, "predictions.json": predictions}
         if improved:
             save_best(output_dir / "best.pth", checkpoint)
+            files.update({"best_validation.json": report, "best_predictions.json": predictions})
         write_history(output_dir / "history.csv", history)
-        write_json(output_dir / "validation.json", {"epoch": epoch, **validation})
-        write_json(output_dir / "predictions.json", predictions)
+        for name, value in files.items():
+            write_json(output_dir / name, value)
         print(f"epoch={epoch} mean_loss={training['total_loss']:.4f} mAP={score:.4f} "
               f"AP50={metrics['bbox_AP50']:.4f} AP75={metrics['bbox_AP75']:.4f} best_epoch={best_epoch}",
               flush=True)
@@ -235,10 +239,6 @@ def write_history(path, history):
             writer = csv.DictWriter(handle, fieldnames=list(history[0]))
             writer.writeheader()
             writer.writerows(history)
-
-
-def write_json(path, value):
-    path.write_text(json.dumps(value, indent=2, allow_nan=False) + "\n", encoding="utf-8")
 
 
 if __name__ == "__main__":

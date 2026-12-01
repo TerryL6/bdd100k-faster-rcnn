@@ -18,6 +18,7 @@ from torch.utils.data import Dataset
 from src import train
 from src.augmentation import TrainingAugmentation
 from src.dataset import make_dataloader
+from src.evaluate import METRICS
 
 
 class SyntheticDataset(Dataset):
@@ -152,7 +153,7 @@ class MainTests(unittest.TestCase):
         self.assertIsNone(dataset.train_augmentation)
         self.assertEqual([int(t["image_id"]) for _, targets in loader for t in targets], [101, 102, 103])
         value = self.scores.pop(0)
-        return {"metrics": {"bbox_mAP": value, "bbox_AP50": value, "bbox_AP75": value}}, []
+        return {"metrics": dict.fromkeys(METRICS, value)}, []
 
     def run_main(self, *argv):
         with redirect_stdout(io.StringIO()):
@@ -177,8 +178,12 @@ class MainTests(unittest.TestCase):
         config = json.loads((run / "run_config.json").read_text(encoding="utf-8"))
         self.assertEqual((config["settings"], config["target_epochs"]), (latest["settings"], 4))
         with (run / "history.csv").open(encoding="utf-8") as handle:
-            self.assertEqual([row["epoch"] for row in csv.DictReader(handle)], ["1", "2", "3", "4"])
+            rows = list(csv.DictReader(handle))
+        self.assertEqual([row["epoch"] for row in rows], ["1", "2", "3", "4"])
+        self.assertTrue(set(METRICS.values()) <= set(rows[0]))  # All 12 COCO summary metrics.
         self.assertEqual(json.loads((run / "validation.json").read_text(encoding="utf-8"))["epoch"], 4)
+        self.assertEqual(json.loads((run / "best_validation.json").read_text(encoding="utf-8"))["epoch"], 2)
+        self.assertEqual(json.loads((run / "best_predictions.json").read_text(encoding="utf-8")), [])
         self.assertEqual(sorted(self.models[0].seen), sorted(list(range(101, 106)) * 4))
 
     def test_resume_continues_exactly_like_an_uninterrupted_run(self):
