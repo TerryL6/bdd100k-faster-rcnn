@@ -4,8 +4,8 @@ Last updated: 2026-11-30.
 
 ## Code
 
-- Branch `cleanup` (local, not pushed) holds the 2026-11-30 cleanup on top of `main` (`ef67fc63`, also on GitHub). Local tag `pre-cleanup` marks `ef67fc63`. Commits: `bfd6ce96` removed obsolete checks and the one-time continuation tool; `940269b9` simplified model, training and evaluation code; `6594bf54` kept best-epoch results and added the checkpoint evaluation command; `22c1e281` condensed the documentation; a final commit records the `outputs/` cleanup and moves the shared-evaluator tests' temporary files to the system temp directory.
-- All cleanup steps are done. Merging `cleanup` into `main` and pushing still need explicit confirmation.
+- The 2026-11-30 cleanup is complete and published: at the user's request, `main` was fast-forwarded from `ef67fc63` to `aadd4f2e` and pushed to `origin/main`. Commits: `bfd6ce96` removed obsolete checks and the one-time continuation tool; `940269b9` simplified model, training and evaluation code; `6594bf54` kept best-epoch results and added the checkpoint evaluation command; `22c1e281` condensed the documentation; `aadd4f2e` recorded the `outputs/` cleanup and moved the shared-evaluator tests' temporary files to the system temp directory.
+- The pre-cleanup code remains in the history at `ef67fc63` (local tag `pre-cleanup`); any cleanup commit can be undone with `git revert`. Further commits and pushes still need explicit confirmation.
 - Verification of the cleaned code: 32 synthetic CPU tests pass. With identical synthetic stubs, the pre-cleanup and cleaned trainers produced bitwise-identical weights, SGD state, RNG state, history and best selection, with and without augmentation. Rescoring the saved run 2 epoch-4 predictions reproduced the earlier metrics and condition analysis exactly. A GPU re-evaluation of run 2's epoch-4 `best.pth` with the new command reproduced every metric, and its `predictions.json` was byte-identical to the October file; see [Experiment Log](EXPERIMENT_LOG.md#checkpoint-evaluations).
 
 ## Results So Far
