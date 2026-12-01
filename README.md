@@ -98,7 +98,6 @@ Training and model inference use the following modules, with scoring delegated t
 | [src/augmentation.py](src/augmentation.py) | Training-only synchronized horizontal flips and mild brightness/contrast policy |
 | [src/model.py](src/model.py) | Official COCO_V1 weights, new 11-class head and default preprocessing; optional historical square helpers |
 | [src/train.py](src/train.py) | Settings, `train_one_epoch()`, the epoch loop, and small save/resume helpers |
-| [src/prepare_continuation.py](src/prepare_continuation.py) | Explicit CPU-only preparation of the audited legacy five-epoch branch; never trains |
 | [src/evaluate.py](src/evaluate.py) | Validation inference and original-ID prediction export; delegates scoring to the team script |
 | [evaluate_team.py](evaluate_team.py) | Shared COCO bbox scoring and fixed validation-condition evaluation |
 
@@ -123,7 +122,7 @@ For a future continuation of a newly created **matching default-input run**, inc
 
 Continuation stays in the checkpoint's directory. The explicitly prepared old-five-epoch branch uses its new directory and never writes into the parent. Checkpoints store model/SGD state, completed epoch/global step, best mAP/epoch, training settings, categories, compact epoch history, and Python/NumPy/Torch CPU/CUDA RNG. RNG is restored before constructing the next shuffled iterator. Latest is saved atomically before best; if that boundary was itself best, resume can rebuild best from latest. An earlier sibling `best.pth` must match the restored history, categories, settings and best identity.
 
-Strict resume checks remain active: settings include preprocessing identity and workers 0, with complete history/counter/best, SGD momentum and RNG checks. Directly resuming original legacy checkpoints still fails for missing metadata; the 640 transform also remains incompatible. `src.prepare_continuation` is an explicit, separate CPU-only conversion restricted to the audited five-epoch source and its five artifact SHA-256 fingerprints. Saved epoch-5 transform fields and historical source/installed Torchvision establish only the missing `settings.transform` and `settings.num_workers`; the original model, optimizer, history, counters and RNG values are preserved. No automatic migration or global validation bypass is added.
+Strict resume checks remain active: settings include preprocessing identity and workers 0, with complete history/counter/best, SGD momentum and RNG checks. Directly resuming original legacy checkpoints still fails for missing metadata; the 640 transform also remains incompatible. The one-time `src.prepare_continuation` tool (removed in the 2026-11-30 cleanup; available at Git tag `pre-cleanup`) was an explicit, separate CPU-only conversion restricted to the audited five-epoch source and its five artifact SHA-256 fingerprints. Saved epoch-5 transform fields and historical source/installed Torchvision established only the missing `settings.transform` and `settings.num_workers`; the original model, optimizer, history, counters and RNG values were preserved. No automatic migration or global validation bypass was added.
 
 At preparation time the branch contained inherited epoch-5 `latest.pth`, epoch-4 `best.pth`, five-row `history.csv`, `continuation.json` and `checkpoint_verification.json`. The last two remain historical preparation records; their Prepared status does not describe the now-completed training. Current latest/history/report show epoch 10 / step 35,000 / ten history rows, with new validation/prediction JSON from epoch 10. The unchanged inherited best still identifies the parent's `best.pth` and hash because no new complete-validation mAP exceeded 0.25544452083836444. Both checkpoints retain `continuation` and `best_source`; validation `epoch` identifies the actual evaluated model independently of `best_model`. Parent JSON files remain epoch 5. The separately stored epoch-4 validation pass supplies best-model details without changing either training directory.
 
@@ -162,7 +161,7 @@ The shared script includes a test option for future final evaluation, but traini
 
 ## Development Checks and Records
 
-The older `src/check_data.py`, `src/check_model.py`, `src/check_training.py`, and `configs/training_check.json` remain independent development checks. Normal training does not depend on them. Earlier check artifacts are preserved. Synthetic tests use the existing environment:
+The early development checks (`src/check_data.py`, `src/check_model.py`, `src/check_training.py`, `configs/training_check.json`) and the one-time `src/prepare_continuation.py` with its tests were removed in the 2026-11-30 cleanup; they remain available at Git tag `pre-cleanup`. Normal training never depended on them, and their earlier local artifacts under `outputs/` are unchanged. The remaining 43 synthetic tests pass with the existing environment:
 
 ```powershell
 & .\.venv\Scripts\python.exe -m unittest discover -s tests -v

@@ -2,6 +2,14 @@
 
 Last updated: 2026-11-30.
 
+## Code Cleanup in Progress (2026-11-30)
+
+- The user authorized a staged cleanup of the code on local branch `cleanup`. `main` and GitHub `origin/main` remain at `ef67fc63`; local tag `pre-cleanup` marks that commit for rollback. Each step is committed separately only after explicit user confirmation; nothing is pushed without separate confirmation.
+- Principle: remove and simplify only. Training and evaluation behavior (native 800/1333 input, the mild augmentation policy, the SGD recipe and the shared evaluator) must stay unchanged so every recorded result remains valid and comparable.
+- Step 1 complete: removed the early development checks `src/check_data.py`, `src/check_model.py`, `src/check_training.py` and `configs/training_check.json`, plus the one-time `src/prepare_continuation.py` and its `tests/test_continuation.py`. Normal training never imported them. Their earlier artifacts under `outputs/` are untouched. Historical sections below still describe these files as they existed before the cleanup.
+- Checks after step 1: the remaining 43 synthetic CPU tests pass with `CUDA_VISIBLE_DEVICES=-1`; compilation of `src`, `tests` and `evaluate_team.py` and both CLI help commands pass. No training, model inference, scoring, dataset access or `outputs/` change occurred.
+- Remaining steps: (2) add `src/config.py`, simplify model/train/evaluate (drop the abandoned 640 square-canvas helpers and legacy-resume validation) and update the affected tests together; (3) save best-epoch validation/predictions during training and add a checkpoint evaluation command; (4) condense documentation without losing any measured result; (5) optionally delete development-check artifacts under `outputs/` after separate confirmation. Planned verification: re-evaluate the original epoch-4 `best.pth` with the cleaned code and require mAP 0.25544452083836444 exactly; this GPU inference needs separate authorization.
+
 ## GitHub Publication Authorization (2026-11-30)
 
 - The user requested publishing the completed augmentation work to the existing GitHub repository. Local `main` and live remote `refs/heads/main` both point to `81f5f615e639b8fb6534f5317d001929eb88a9a0`; there were no staged files at the start of preparation.
