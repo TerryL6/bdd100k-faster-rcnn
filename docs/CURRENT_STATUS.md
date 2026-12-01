@@ -4,8 +4,8 @@ Last updated: 2026-11-30.
 
 ## Code
 
-- Branch `cleanup` (local, not pushed) holds the 2026-11-30 cleanup on top of `main` (`ef67fc63`, also on GitHub). Local tag `pre-cleanup` marks `ef67fc63`. Commits so far: `bfd6ce96` removed obsolete checks and the one-time continuation tool; `940269b9` simplified model, training and evaluation code; `6594bf54` kept best-epoch results and added the checkpoint evaluation command; this documentation rewrite is step 4.
-- Remaining cleanup: optional deletion of development-check artifacts under `outputs/` (needs separate confirmation). Merging into `main` and pushing also need explicit confirmation.
+- Branch `cleanup` (local, not pushed) holds the 2026-11-30 cleanup on top of `main` (`ef67fc63`, also on GitHub). Local tag `pre-cleanup` marks `ef67fc63`. Commits: `bfd6ce96` removed obsolete checks and the one-time continuation tool; `940269b9` simplified model, training and evaluation code; `6594bf54` kept best-epoch results and added the checkpoint evaluation command; `22c1e281` condensed the documentation; a final commit records the `outputs/` cleanup and moves the shared-evaluator tests' temporary files to the system temp directory.
+- All cleanup steps are done. Merging `cleanup` into `main` and pushing still need explicit confirmation.
 - Verification of the cleaned code: 32 synthetic CPU tests pass. With identical synthetic stubs, the pre-cleanup and cleaned trainers produced bitwise-identical weights, SGD state, RNG state, history and best selection, with and without augmentation. Rescoring the saved run 2 epoch-4 predictions reproduced the earlier metrics and condition analysis exactly. A GPU re-evaluation of run 2's epoch-4 `best.pth` with the new command reproduced every metric, and its `predictions.json` was byte-identical to the October file; see [Experiment Log](EXPERIMENT_LOG.md#checkpoint-evaluations).
 
 ## Results So Far
@@ -39,4 +39,4 @@ Last updated: 2026-11-30.
 - `outputs/handoff/20261107_epoch4_validation/`: run 2 epoch-4 validation predictions packaged for the team; the assistant did not send them.
 - `outputs/latex_report_20261021_faster_rcnn/main.tex`: Faster R-CNN text inserted into a supplied LaTeX report source. Compilation is not verified because the supplied project lacks `style.sty`.
 - `outputs/torch/hub/`: the cached official weights.
-- Development-check directories (`data_check`, `model_check`, `training_check`, `training_check_integrity`, `training_functional_check`, `epoch_implementation_check`, `simplification_check`, `team_evaluator_check`, `preparation`, `pdf_review`): records of superseded checks, candidates for deletion in the last cleanup step.
+- The ten development-check directories (`data_check`, `model_check`, `training_check`, `training_check_integrity`, `training_functional_check`, `epoch_implementation_check`, `simplification_check`, `team_evaluator_check`, `preparation`, `pdf_review`; about 2.26 GB) were moved to the Windows Recycle Bin on 2026-11-30 at the user's request. Their measured values are in the [Experiment Log appendix](EXPERIMENT_LOG.md#appendix-development-checks); they can be restored until the Recycle Bin is emptied.

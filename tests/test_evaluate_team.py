@@ -194,9 +194,7 @@ class TeamEvaluationTests(unittest.TestCase):
             self.assertIn("AP75", rows[0])
 
     def synthetic_validation_root(self):
-        output_dir = Path(__file__).resolve().parents[1] / "outputs" / "team_evaluator_check"
-        output_dir.mkdir(parents=True, exist_ok=True)
-        return tempfile.TemporaryDirectory(dir=output_dir)
+        return tempfile.TemporaryDirectory()
 
     def write_validation_files(self, root):
         annotations = root / "annotations"
