@@ -1,4 +1,14 @@
-"""Train Faster R-CNN: edit the settings below, then run python -m src.train."""
+"""Train Faster R-CNN on the fixed BDD100K training split, validating after every epoch.
+
+Run from the repository root; the recipe lives in src/config.py:
+    python -m src.train
+    python -m src.train --augmentation mild
+    python -m src.train --resume outputs/training/<run>/latest.pth --epochs 12
+
+Each run directory receives run_config.json, latest.pth (full state for resume),
+best.pth (weights with the highest validation mAP; ties keep the earlier epoch),
+history.csv, and the latest epoch's validation.json and predictions.json.
+"""
 
 import argparse
 import csv
@@ -11,24 +21,12 @@ from pathlib import Path
 import numpy as np
 import torch
 
-from .dataset import BDD100KDataset, make_dataloader
 from .augmentation import TrainingAugmentation
+from .config import (BATCH_SIZE, DATA_ROOT, DEVICE, EPOCHS, LEARNING_RATE, MOMENTUM,
+                     OUTPUT_ROOT, PRINT_EVERY, SEED, VAL_BATCH_SIZE, WEIGHT_DECAY)
+from .dataset import BDD100KDataset, make_dataloader
 from .evaluate import evaluate
-from .model import REPO_ROOT, TORCH_HUB_DIR, WEIGHTS, build_model, get_transform_settings
-
-
-# Provisional starting values, not tuned hyperparameters.
-DATA_ROOT = REPO_ROOT / "data" / "bdd100k_subset_10k"
-EPOCHS = 10  # Observation window; convergence is not established.
-IMAGE_SIZE = None  # Torchvision defaults: short edge 800, long edge <= 1333, native batch padding.
-BATCH_SIZE = 2
-VAL_BATCH_SIZE = 2
-LEARNING_RATE = 0.005
-MOMENTUM = 0.9
-WEIGHT_DECAY = 0.0005
-SEED = 42
-DEVICE = "cuda:0"
-PRINT_EVERY = 50
+from .model import WEIGHTS_FILE, build_model, model_settings
 
 
 def train_one_epoch(model, loader, optimizer, device, *, epoch=1, print_every=PRINT_EVERY):
@@ -42,7 +40,7 @@ def train_one_epoch(model, loader, optimizer, device, *, epoch=1, print_every=PR
         targets = [{key: value.to(device) for key, value in target.items()} for target in targets]
 
         optimizer.zero_grad(set_to_none=True)
-        losses = model(images, targets)
+        losses = model(images, targets)  # Two RPN and two ROI-head losses.
         total_loss = sum(losses.values())
         if not torch.isfinite(total_loss).item():
             raise RuntimeError(f"Non-finite loss at epoch {epoch}, batch {batch_index}.")
@@ -58,121 +56,64 @@ def train_one_epoch(model, loader, optimizer, device, *, epoch=1, print_every=PR
                   f"loss={total_loss.item():.4f} lr={optimizer.param_groups[0]['lr']}", flush=True)
 
     if image_count == 0 or image_count != len(loader.dataset):
-        raise RuntimeError("Training must visit every loader sample, including the final partial batch.")
+        raise RuntimeError("Training must visit every sample, including the final partial batch.")
     mean_losses = {name: value / image_count for name, value in loss_sums.items()}
     return {"losses": mean_losses, "total_loss": sum(mean_losses.values()),
             "steps": steps, "images": image_count}
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    destination = parser.add_mutually_exclusive_group()
-    destination.add_argument("--resume", type=Path, help="Continue from latest.pth with a larger total epoch target.")
-    destination.add_argument("--output-dir", type=Path, help="New, nonexistent directory under outputs/training/.")
-    parser.add_argument("--epochs", type=int, default=EPOCHS, help="Total epoch target, including any resumed epochs (default: 10).")
-    parser.add_argument("--augmentation", choices=("none", "mild"), default="none",
-                        help="Training-only horizontal flip and mild brightness/contrast (default: none).")
-    args = parser.parse_args()
-    if args.epochs < 1:
-        parser.error("--epochs must be positive.")
-    if args.output_dir:
-        output_dir = args.output_dir.resolve()
-        training_root = (REPO_ROOT / "outputs" / "training").resolve()
-        if output_dir == training_root or not output_dir.is_relative_to(training_root):
-            raise ValueError("New runs must use a new directory under outputs/training/.")
-        if output_dir.exists():
-            raise FileExistsError(f"Refusing to overwrite an existing run: {output_dir}")
+def main(argv=None):
+    args = parse_args(argv)
     device = torch.device(DEVICE)
     if device.type == "cuda" and not torch.cuda.is_available():
-        raise RuntimeError("CUDA is unavailable. Check the environment or change DEVICE above.")
-    if not (TORCH_HUB_DIR / "checkpoints" / Path(WEIGHTS.url).name).is_file():
-        raise FileNotFoundError("The official pretrained weights must already exist in outputs/torch/hub/checkpoints/.")
+        raise RuntimeError("CUDA is unavailable. Check the environment or DEVICE in src/config.py.")
+    if not WEIGHTS_FILE.is_file():
+        raise FileNotFoundError(f"The official pretrained weights must already be cached at {WEIGHTS_FILE}.")
     seed_everything(SEED)
 
-    # 1. Read the existing fixed splits; the detector handles normalization and resizing.
+    # 1. Read the fixed splits; the detector normalizes and resizes internally.
     augmentation = TrainingAugmentation() if args.augmentation == "mild" else None
-    train_dataset = (BDD100KDataset(DATA_ROOT, "train", train_augmentation=augmentation)
-                     if augmentation is not None else BDD100KDataset(DATA_ROOT, "train"))
+    train_dataset = BDD100KDataset(DATA_ROOT, "train", train_augmentation=augmentation)
     val_dataset = BDD100KDataset(DATA_ROOT, "val")
-    train_loader = make_dataloader(train_dataset, batch_size=BATCH_SIZE, shuffle=True, num_workers=0)
-    val_loader = make_dataloader(val_dataset, batch_size=VAL_BATCH_SIZE, shuffle=False, num_workers=0)
+    train_loader = make_dataloader(train_dataset, batch_size=BATCH_SIZE, shuffle=True)
+    val_loader = make_dataloader(val_dataset, batch_size=VAL_BATCH_SIZE)
 
-    # 2. Load the pretrained detector and create its SGD optimizer.
-    model = build_model(progress=False, image_size=IMAGE_SIZE).to(device)
-    settings = {"seed": SEED, "batch_size": BATCH_SIZE, "val_batch_size": VAL_BATCH_SIZE,
-                "device": DEVICE, "num_workers": 0, "transform": get_transform_settings(model.transform),
-                "optimizer": {"lr": LEARNING_RATE, "momentum": MOMENTUM,
-                                               "weight_decay": WEIGHT_DECAY}}
-    # Baseline settings retain their historical identity. Never fill missing saved metadata.
-    if augmentation is not None:
-        settings["augmentation"] = augmentation.settings()
-    optimizer = make_optimizer(model, settings["optimizer"])
-    start_epoch, global_step, best_map, best_epoch = 1, 0, -1.0, 0
-    history = []
-    continuation, best_source = None, None
-
-    # Optional continuation uses the same run directory and its existing best model.
-    if args.resume:
-        resume_path = args.resume.resolve()
-        output_dir = resume_path.parent
-        if resume_path.name != "latest.pth" or not output_dir.is_relative_to(REPO_ROOT / "outputs"):
-            raise ValueError("Resume from latest.pth inside this project's outputs directory.")
-        saved = torch.load(resume_path, map_location="cpu", weights_only=True)
-        if saved.get("kind") != "bdd100k_simple_training_v1":
-            raise ValueError("This entry point resumes only checkpoints from the simplified trainer.")
-        categories = train_dataset.coco.dataset["categories"]
-        validate_resume_settings(saved, settings, categories)
-        validate_resume_state(saved, len(train_loader))
-        start_epoch = saved["epoch"] + 1
-        if args.epochs < start_epoch or saved["global_step"] != saved["epoch"] * len(train_loader):
-            raise ValueError("Increase --epochs and keep the same training dataset on resume.")
-        model.load_state_dict(saved["model_state_dict"])
-        optimizer.load_state_dict(saved["optimizer_state_dict"])
-        global_step, best_map, best_epoch = saved["global_step"], saved["best_mAP"], saved["best_epoch"]
-        history = saved["history"]
-        continuation = saved.get("continuation")
-        best_source = saved.get("best_source")
-        if best_epoch == saved["epoch"]:
-            save_checkpoint(output_dir / "best.pth", saved)
-        elif not (output_dir / "best.pth").is_file():
-            raise FileNotFoundError("Keep the run's earlier best.pth alongside latest.pth.")
-        else:
-            earlier_best = torch.load(output_dir / "best.pth", map_location="cpu", weights_only=True)
-            validate_best_checkpoint(saved, earlier_best, len(train_loader))
-            del earlier_best
-        restore_rng_state(saved["rng_state"])
-        del saved
-    else:
-        if not args.output_dir:
-            output_dir = REPO_ROOT / "outputs" / "training" / datetime.now().strftime("%Y%m%d_%H%M%S_%f")
-        output_dir.mkdir(parents=True, exist_ok=False)
-    run_config = {
-        "target_epochs": args.epochs,
-        "settings": settings,
-        "augmentation": augmentation.settings() if augmentation is not None else {"name": "none"},
-        "validation_augmentation": {"name": "none"},
-        "initialization": {"weights": f"{WEIGHTS.__class__.__name__}.{WEIGHTS.name}",
-                           "weights_url": WEIGHTS.url, "new_head_classes": 11,
-                           "fresh_run_uses_cached_weights": True},
-        "resume_checkpoint": str(args.resume.resolve()) if args.resume else None,
-        "train_images_per_epoch": len(train_dataset),
-        "val_images_per_epoch": len(val_dataset),
-        "optimizer_steps_per_epoch": len(train_loader),
-        "selection_metric": "full_validation_bbox_mAP_50_95",
+    # 2. Load the pretrained detector and create SGD over its trainable parameters.
+    model = build_model(progress=False).to(device)
+    optimizer = torch.optim.SGD([p for p in model.parameters() if p.requires_grad],
+                                lr=LEARNING_RATE, momentum=MOMENTUM, weight_decay=WEIGHT_DECAY)
+    settings = {
+        "seed": SEED, "batch_size": BATCH_SIZE, "val_batch_size": VAL_BATCH_SIZE,
+        "num_workers": 0, "device": DEVICE,
+        "optimizer": {"name": "SGD", "lr": LEARNING_RATE, "momentum": MOMENTUM,
+                      "weight_decay": WEIGHT_DECAY},
+        "augmentation": augmentation.settings() if augmentation is not None else None,
+        "model": model_settings(model),
     }
-    (output_dir / "run_config.json").write_text(
-        json.dumps(run_config, indent=2, allow_nan=False) + "\n", encoding="utf-8")
-    write_history(output_dir / "history.csv", history)
-    print(f"Run: {output_dir}\nTrain images={len(train_dataset)}, validation images={len(val_dataset)}"
-          f"\nTarget epochs={args.epochs}, training augmentation={args.augmentation}", flush=True)
     if args.resume:
-        displayed_best = best_source or {"checkpoint": str(output_dir / "best.pth"),
-                                         "epoch": best_epoch, "mAP": best_map}
-        print(f"Resume: completed_epoch={start_epoch - 1} global_step={global_step} "
-              f"next_epoch={start_epoch} target_epoch={args.epochs}\nBest source: {displayed_best}", flush=True)
+        output_dir, state = resume(args.resume, model, optimizer, settings)
+        if args.epochs <= state["epoch"]:
+            raise ValueError(f"The run already has {state['epoch']} epochs; pass a larger --epochs.")
+    else:
+        output_dir = args.output_dir or OUTPUT_ROOT / "training" / datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+        output_dir.mkdir(parents=True, exist_ok=False)
+        state = {"epoch": 0, "global_step": 0, "best_mAP": -1.0, "best_epoch": 0, "history": []}
+    write_json(output_dir / "run_config.json", {
+        "target_epochs": args.epochs,
+        "resumed_from": str(args.resume.resolve()) if args.resume else None,
+        "settings": settings,
+        "train_images": len(train_dataset), "val_images": len(val_dataset),
+        "steps_per_epoch": len(train_loader),
+        "selection_metric": "full-validation bbox mAP (IoU 0.50:0.95)",
+    })
+    print(f"Run: {output_dir}\nTrain images={len(train_dataset)}, validation images={len(val_dataset)}, "
+          f"epochs {state['epoch'] + 1}-{args.epochs}, augmentation={args.augmentation}", flush=True)
 
-    # 3. Train a complete epoch, evaluate validation, and save the results.
-    for epoch in range(start_epoch, args.epochs + 1):
+    # 3. Train a complete epoch, validate on the full split, and save.
+    categories = train_dataset.coco.dataset["categories"]
+    history, global_step = state["history"], state["global_step"]
+    best_map, best_epoch = state["best_mAP"], state["best_epoch"]
+    for epoch in range(state["epoch"] + 1, args.epochs + 1):
         training = train_one_epoch(model, train_loader, optimizer, device, epoch=epoch)
         global_step += training["steps"]
         validation, predictions = evaluate(model, val_loader, val_dataset, device)
@@ -180,85 +121,70 @@ def main():
         score = metrics["bbox_mAP"]
         if not isinstance(score, (int, float)) or not math.isfinite(score):
             raise RuntimeError("Validation mAP is not evaluable; no checkpoint can be selected.")
-        improved = score > best_map
+        improved = score > best_map  # Ties keep the earlier epoch.
         if improved:
             best_map, best_epoch = score, epoch
-            best_source = {"checkpoint": (output_dir / "best.pth").relative_to(REPO_ROOT).as_posix(),
-                           "epoch": epoch, "global_step": global_step, "mAP": score}
         history.append({"epoch": epoch, "global_step": global_step, **training["losses"],
                         "total_loss": training["total_loss"], "lr": optimizer.param_groups[0]["lr"],
                         "mAP": score, "AP50": metrics["bbox_AP50"], "AP75": metrics["bbox_AP75"]})
-        checkpoint = {"kind": "bdd100k_simple_training_v1", "epoch": epoch, "global_step": global_step,
-                      "model_state_dict": model.state_dict(), "optimizer_state_dict": optimizer.state_dict(),
-                      "best_mAP": best_map, "best_epoch": best_epoch, "settings": settings,
-                      "categories": train_dataset.coco.dataset["categories"], "rng_state": capture_rng_state(),
-                      "history": history, "continuation": continuation, "best_source": best_source}
+        checkpoint = {"epoch": epoch, "global_step": global_step, "best_mAP": best_map,
+                      "best_epoch": best_epoch, "history": history, "settings": settings,
+                      "categories": categories, "model_state_dict": model.state_dict(),
+                      "optimizer_state_dict": optimizer.state_dict(), "rng_state": capture_rng_state()}
         save_checkpoint(output_dir / "latest.pth", checkpoint)
         if improved:
-            save_checkpoint(output_dir / "best.pth", checkpoint)
+            save_best(output_dir / "best.pth", checkpoint)
         write_history(output_dir / "history.csv", history)
-        validation["epoch"] = epoch
-        validation["best_model"] = best_source
-        validation["training_settings"] = settings
-        for name, value in (("validation.json", validation), ("predictions.json", predictions)):
-            (output_dir / name).write_text(json.dumps(value, indent=2, allow_nan=False) + "\n", encoding="utf-8")
-        print(f"epoch={epoch} mean_loss={training['total_loss']:.4f} "
-              f"mAP={score:.4f} AP50={metrics['bbox_AP50']:.4f} AP75={metrics['bbox_AP75']:.4f} "
-              f"best_epoch={best_epoch}", flush=True)
+        write_json(output_dir / "validation.json", {"epoch": epoch, **validation})
+        write_json(output_dir / "predictions.json", predictions)
+        print(f"epoch={epoch} mean_loss={training['total_loss']:.4f} mAP={score:.4f} "
+              f"AP50={metrics['bbox_AP50']:.4f} AP75={metrics['bbox_AP75']:.4f} best_epoch={best_epoch}",
+              flush=True)
 
 
 # Small support functions are kept below the training flow.
-def validate_resume_settings(saved, settings, categories):
-    if saved["settings"].get("transform") != settings["transform"]:
-        raise ValueError("Checkpoint preprocessing differs or is missing. Start a fresh run without --resume.")
-    if saved["settings"].get("augmentation") != settings.get("augmentation"):
-        raise ValueError("Checkpoint augmentation differs or is missing. Keep the same --augmentation policy on resume.")
-    if saved["settings"] != settings or saved["categories"] != categories:
-        raise ValueError("Keep training settings and categories unchanged on resume; only EPOCHS may increase.")
+def parse_args(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__,
+                                     formatter_class=argparse.RawDescriptionHelpFormatter)
+    destination = parser.add_mutually_exclusive_group()
+    destination.add_argument("--resume", type=Path, metavar="LATEST_PTH",
+                             help="continue a run from its latest.pth, in the same directory")
+    destination.add_argument("--output-dir", type=Path,
+                             help="new run directory inside outputs/ (default: outputs/training/<timestamp>)")
+    parser.add_argument("--epochs", type=int, default=EPOCHS,
+                        help=f"total epochs, including resumed ones (default: {EPOCHS})")
+    parser.add_argument("--augmentation", choices=("none", "mild"), default="none",
+                        help="training-only horizontal flip and brightness/contrast (default: none)")
+    args = parser.parse_args(argv)
+    if args.epochs < 1:
+        parser.error("--epochs must be positive")
+    if args.resume and (args.resume.name != "latest.pth" or not args.resume.is_file()):
+        parser.error("--resume needs an existing latest.pth")
+    if args.output_dir:
+        args.output_dir = args.output_dir.resolve()
+        if not args.output_dir.is_relative_to(OUTPUT_ROOT.resolve()):
+            parser.error("--output-dir must be inside outputs/")
+        if args.output_dir.exists():
+            parser.error(f"--output-dir already exists: {args.output_dir}")
+    return args
 
 
-def validate_resume_state(saved, steps_per_epoch):
-    """Reject incomplete boundary state instead of falling back to weights-only loading."""
-    required = {"model_state_dict", "optimizer_state_dict", "rng_state", "history",
-                "epoch", "global_step", "best_epoch", "best_mAP"}
-    if not required.issubset(saved):
-        raise ValueError("Resume requires complete model, optimizer, history, best and RNG state.")
-    epoch, history = saved["epoch"], saved["history"]
-    if epoch < 1 or saved["global_step"] != epoch * steps_per_epoch or len(history) != epoch:
-        raise ValueError("Checkpoint epoch, history and global step disagree.")
-    for index, row in enumerate(history, start=1):
-        if row["epoch"] != index or row["global_step"] != index * steps_per_epoch:
-            raise ValueError("Checkpoint history is not a complete sequence of epoch boundaries.")
-        if not isinstance(row["mAP"], (int, float)) or not math.isfinite(row["mAP"]):
-            raise ValueError("Checkpoint history contains an undefined validation mAP.")
-    best = max(history, key=lambda row: row["mAP"])
-    if saved["best_epoch"] != best["epoch"] or saved["best_mAP"] != best["mAP"]:
-        raise ValueError("Checkpoint best state disagrees with full history.")
-    rng = saved["rng_state"]
-    if set(rng) != {"python", "numpy", "cpu", "cuda"}:
-        raise ValueError("Resume requires Python, NumPy, Torch CPU and CUDA RNG state.")
-    groups, state = saved["optimizer_state_dict"]["param_groups"], saved["optimizer_state_dict"]["state"]
-    for group in groups:
-        if group["momentum"] and any("momentum_buffer" not in state.get(key, {}) for key in group["params"]):
-            raise ValueError("Resume requires saved SGD momentum for every optimized parameter.")
-    if not groups or not saved["model_state_dict"]:
-        raise ValueError("Checkpoint model or optimizer state is empty.")
-
-
-def validate_best_checkpoint(latest, best, steps_per_epoch):
-    """Keep an earlier best only when it belongs to the restored history/settings."""
-    validate_resume_settings(best, latest["settings"], latest["categories"])
-    validate_resume_state(best, steps_per_epoch)
-    if (best.get("kind") != latest["kind"] or best["epoch"] != latest["best_epoch"]
-            or best["best_epoch"] != latest["best_epoch"] or best["best_mAP"] != latest["best_mAP"]
-            or best["history"] != latest["history"][:best["epoch"]]
-            or best.get("continuation") != latest.get("continuation")
-            or best.get("best_source") != latest.get("best_source")):
-        raise ValueError("Earlier best.pth does not match the restored run's best state and history.")
-
-
-def make_optimizer(model, settings):
-    return torch.optim.SGD([p for p in model.parameters() if p.requires_grad], **settings)
+def resume(path, model, optimizer, settings):
+    """Restore the last completed epoch of a run; only the epoch target may grow."""
+    saved = torch.load(path, map_location="cpu", weights_only=True)
+    if saved.get("settings") != settings:
+        raise ValueError("Checkpoint settings differ from src/config.py and the given --augmentation; "
+                         "resume needs identical settings, so start a fresh run instead.")
+    model.load_state_dict(saved["model_state_dict"])
+    optimizer.load_state_dict(saved["optimizer_state_dict"])
+    output_dir = path.resolve().parent
+    if saved["best_epoch"] == saved["epoch"]:
+        save_best(output_dir / "best.pth", saved)  # Also repairs an interrupted best.pth write.
+    elif not (output_dir / "best.pth").is_file():
+        raise FileNotFoundError(f"Missing {output_dir / 'best.pth'}; keep it next to latest.pth.")
+    # Building the model consumed random numbers; restore right before the next shuffled epoch.
+    restore_rng_state(saved["rng_state"])
+    return output_dir, {key: saved[key] for key in ("epoch", "global_step", "best_mAP", "best_epoch", "history")}
 
 
 def seed_everything(seed):
@@ -288,6 +214,7 @@ def restore_rng_state(state):
 
 
 def save_checkpoint(path, checkpoint):
+    """Write atomically, so an interrupted save never corrupts the previous file."""
     temporary = path.with_suffix(path.suffix + ".tmp")
     try:
         torch.save(checkpoint, temporary)
@@ -296,12 +223,22 @@ def save_checkpoint(path, checkpoint):
         temporary.unlink(missing_ok=True)
 
 
+def save_best(path, checkpoint):
+    """best.pth is only for evaluation, so it leaves out optimizer and RNG state."""
+    save_checkpoint(path, {key: value for key, value in checkpoint.items()
+                           if key not in ("optimizer_state_dict", "rng_state")})
+
+
 def write_history(path, history):
     if history:
         with path.open("w", newline="", encoding="utf-8") as handle:
             writer = csv.DictWriter(handle, fieldnames=list(history[0]))
             writer.writeheader()
             writer.writerows(history)
+
+
+def write_json(path, value):
+    path.write_text(json.dumps(value, indent=2, allow_nan=False) + "\n", encoding="utf-8")
 
 
 if __name__ == "__main__":

@@ -1,6 +1,13 @@
 # Project Context
 
-Last updated: 2026-11-08.
+Last updated: 2026-11-30.
+
+## Code Cleanup Decision (2026-11-30)
+
+- The user chose to simplify the code on branch `cleanup` without changing training or evaluation behavior; Git tag `pre-cleanup` (`ef67fc63`) preserves the earlier code. Recorded experiments and their artifacts are unaffected.
+- Removed: the early development check scripts, the one-time legacy continuation tool, and the square-canvas helpers that existed only to reproduce the historical 640 run. Reproducing that run requires the tagged code.
+- Recipe constants and paths now live in `src/config.py`. Resume requires identical recorded settings and accepts only checkpoints written by the cleaned trainer. New `best.pth` files contain weights and run metadata without optimizer/RNG state.
+- Sections below still describe the pre-cleanup code where they mention `IMAGE_SIZE`, square-canvas helpers, check scripts or legacy resume metadata; they will be condensed in a later cleanup step.
 
 ## Completed Augmentation Observation (2026-11-08)
 

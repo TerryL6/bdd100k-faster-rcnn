@@ -2,6 +2,8 @@
 
 Train and evaluate Torchvision Faster R-CNN ResNet50-FPN on the supplied fixed BDD100K subset. Normal training uses Torchvision's default aspect-preserving 800/1333 input rule and native batch padding/ROI pooling. The user completed five independent experiments and one continuation branch from the old five-epoch run through epoch 10. The augmentation run's epoch-8 mAP 0.2565383097396621 is now the highest observed validation result, slightly above the original epoch-4 reference 0.25544452083836444. All runs are preserved; final baseline selection is pending. Synthetic checks and historical preparation plans are separate from measured results.
 
+**Cleanup in progress (branch `cleanup`, 2026-11-30).** The training recipe now lives in `src/config.py`; the abandoned 640 square-canvas helpers and the legacy-resume metadata checks were removed; new runs save `best.pth` without optimizer state. Recorded results are unaffected. Narrative sections below that mention `IMAGE_SIZE`, square-canvas helpers, legacy resume metadata or earlier test counts describe the pre-cleanup code (Git tag `pre-cleanup`) until the documentation rewrite in a later cleanup step.
+
 ## Completed Augmentation Comparison (2026-11-08)
 
 The user completed all ten epochs / 35,000 updates in `outputs/training/20261108_aug_flip_bc_10ep/`. Configuration matches the prepared independent initialization, augmentation and unchanged recipe. CPU checkpoint inspection confirms `best.pth` is epoch 8 / step 28,000; `latest.pth`, `validation.json` and `predictions.json` are epoch 10 / step 35,000.
@@ -47,10 +49,9 @@ The user has **completed** `outputs/training/20261021_legacy5_to_epoch10/`, cont
 
 The best new epoch was 7, mAP 0.24794138977720387, below the inherited best by 0.7503131061160573 percentage points. Training loss continued to decrease while validation fluctuated without sustained improvement. This supports a validation-plateau interpretation under the unchanged constant LR 0.005; it does not establish strict optimization convergence or the model's performance ceiling. No further training recipe or final baseline is selected. Exact training duration remains `Not measured`. The continuation review inspected saved artifacts only; the assistant has not executed training.
 
-| Setting | Current value |
+| Setting in `src/config.py` | Current value |
 |---|---:|
-| `EPOCHS` | 10 |
-| `IMAGE_SIZE` | `None` (native transform/pooler) |
+| `EPOCHS` (or `--epochs`) | 10 |
 | Resize / padding | Short edge target 800, long edge limit 1333; batch padding to multiples of 32 |
 | `BATCH_SIZE` / `VAL_BATCH_SIZE` | 2 / 2 |
 | `LEARNING_RATE` | 0.005 |
@@ -96,8 +97,9 @@ Training and model inference use the following modules, with scoring delegated t
 |---|---|
 | [src/dataset.py](src/dataset.py) | Read the fixed train/val COCO data; detection collation and DataLoader |
 | [src/augmentation.py](src/augmentation.py) | Training-only synchronized horizontal flips and mild brightness/contrast policy |
-| [src/model.py](src/model.py) | Official COCO_V1 weights, new 11-class head and default preprocessing; optional historical square helpers |
-| [src/train.py](src/train.py) | Settings, `train_one_epoch()`, the epoch loop, and small save/resume helpers |
+| [src/config.py](src/config.py) | Paths and the training recipe: epochs, batch sizes, SGD values, seed and device |
+| [src/model.py](src/model.py) | Official COCO_V1 weights, new 11-class head and the recorded model settings; Torchvision's default preprocessing |
+| [src/train.py](src/train.py) | Command-line options, `train_one_epoch()`, the epoch loop, resume and small save helpers |
 | [src/evaluate.py](src/evaluate.py) | Validation inference and original-ID prediction export; delegates scoring to the team script |
 | [evaluate_team.py](evaluate_team.py) | Shared COCO bbox scoring and fixed validation-condition evaluation |
 
@@ -110,19 +112,20 @@ In `main()`, read the three numbered sections: create loaders, create the model/
 A new run uses `outputs/training/<timestamp>/`:
 
 - `latest.pth`: last completed training-and-validation epoch.
-- `best.pth`: highest complete-validation bbox mAP; earlier epochs win ties.
+- `best.pth`: highest complete-validation bbox mAP; earlier epochs win ties. Runs created after the cleanup store model weights and run metadata here, without optimizer/RNG state.
+- `run_config.json`: effective settings, target epochs and any resume source.
 - `history.csv`: one row per epoch with individual/total mean losses, LR, global step, mAP/AP50/AP75. Loss means are image-weighted batch means.
 - `validation.json` and `predictions.json`: latest validation report and COCO predictions, overwritten after each completed validation. The report contains the epoch, all 12 COCO summary metrics, per-category AP/AP50/AP75 and counts, evaluator settings and model transforms/inference settings.
 
-For a future continuation of a newly created **matching default-input run**, increase `EPOCHS`, keep other settings unchanged, and use that run's latest checkpoint:
+To continue a run created after the cleanup, keep `src/config.py` and `--augmentation` unchanged and pass a larger total `--epochs`:
 
 ```powershell
-& .\.venv\Scripts\python.exe -m src.train --resume outputs/training/<run>/latest.pth
+& .\.venv\Scripts\python.exe -m src.train --resume outputs/training/<run>/latest.pth --epochs 12
 ```
 
-Continuation stays in the checkpoint's directory. The explicitly prepared old-five-epoch branch uses its new directory and never writes into the parent. Checkpoints store model/SGD state, completed epoch/global step, best mAP/epoch, training settings, categories, compact epoch history, and Python/NumPy/Torch CPU/CUDA RNG. RNG is restored before constructing the next shuffled iterator. Latest is saved atomically before best; if that boundary was itself best, resume can rebuild best from latest. An earlier sibling `best.pth` must match the restored history, categories, settings and best identity.
+Continuation stays in the checkpoint's directory. The explicitly prepared old-five-epoch branch uses its new directory and never writes into the parent. Checkpoints store model/SGD state, completed epoch/global step, best mAP/epoch, training settings, categories, compact epoch history, and Python/NumPy/Torch CPU/CUDA RNG. RNG is restored before constructing the next shuffled iterator. Latest is saved atomically before best; if that boundary was itself best, resume can rebuild best from latest. Otherwise the run's existing `best.pth` must still be present.
 
-Strict resume checks remain active: settings include preprocessing identity and workers 0, with complete history/counter/best, SGD momentum and RNG checks. Directly resuming original legacy checkpoints still fails for missing metadata; the 640 transform also remains incompatible. The one-time `src.prepare_continuation` tool (removed in the 2026-11-30 cleanup; available at Git tag `pre-cleanup`) was an explicit, separate CPU-only conversion restricted to the audited five-epoch source and its five artifact SHA-256 fingerprints. Saved epoch-5 transform fields and historical source/installed Torchvision established only the missing `settings.transform` and `settings.num_workers`; the original model, optimizer, history, counters and RNG values were preserved. No automatic migration or global validation bypass was added.
+Resume requires the checkpoint's recorded settings (recipe, workers, augmentation policy and model preprocessing/inference settings) to equal the current ones. Checkpoints written before the cleanup use the older settings format and cannot be resumed by the cleaned trainer; all of those runs are complete. The one-time `src.prepare_continuation` tool (removed in the 2026-11-30 cleanup; available at Git tag `pre-cleanup`) was an explicit, separate CPU-only conversion restricted to the audited five-epoch source and its five artifact SHA-256 fingerprints. Saved epoch-5 transform fields and historical source/installed Torchvision established only the missing `settings.transform` and `settings.num_workers`; the original model, optimizer, history, counters and RNG values were preserved. No automatic migration or global validation bypass was added.
 
 At preparation time the branch contained inherited epoch-5 `latest.pth`, epoch-4 `best.pth`, five-row `history.csv`, `continuation.json` and `checkpoint_verification.json`. The last two remain historical preparation records; their Prepared status does not describe the now-completed training. Current latest/history/report show epoch 10 / step 35,000 / ten history rows, with new validation/prediction JSON from epoch 10. The unchanged inherited best still identifies the parent's `best.pth` and hash because no new complete-validation mAP exceeded 0.25544452083836444. Both checkpoints retain `continuation` and `best_source`; validation `epoch` identifies the actual evaluated model independently of `best_model`. Parent JSON files remain epoch 5. The separately stored epoch-4 validation pass supplies best-model details without changing either training directory.
 
@@ -139,7 +142,7 @@ Dataset images remain original-size RGB float32 tensors in `[0, 1]`, with origin
 3. Use native batch padding to multiples of 32, with content top-left aligned and right/bottom fill value 0 in normalized space. There is no fixed square canvas. A synthetic 720 x 1280 input produces 749 x 1333 content padded to 768 x 1344 in the pinned runtime.
 4. Retain native `MultiScaleRoIAlign`, clipping and prediction postprocess. Predictions return to original pixel xyxy before COCO xywh export with original image/category IDs. Left/top box offsets remain zero.
 
-All changes are in memory; source images/annotations remain untouched. Reports and checkpoints record the actual transform identity. Normal training passes `IMAGE_SIZE=None` and retains the factory transform and pooler. Optional `SquarePadTransform` / `SquareCanvasRoIAlign` and their tests remain for reproducing the historical 640 experiment; they are not active in normal training. Backbone freezing, normalization and inference thresholds are unchanged.
+All changes are in memory; source images/annotations remain untouched. Reports and checkpoints record the actual transform identity. Training keeps the factory transform and pooler. The square-canvas helpers used only by the historical 640 experiment were removed in the 2026-11-30 cleanup and remain available at Git tag `pre-cleanup`. Backbone freezing, normalization and inference thresholds are unchanged.
 
 Teammates' nominal 640 settings do not require Faster R-CNN to use the same target. YOLO letterboxing and RT-DETRv2 direct Resize already differ. Record each model's effective input rule, training recipe and budget alongside results; a common target size alone would not ensure identical information or compute budgets.
 
@@ -161,7 +164,7 @@ The shared script includes a test option for future final evaluation, but traini
 
 ## Development Checks and Records
 
-The early development checks (`src/check_data.py`, `src/check_model.py`, `src/check_training.py`, `configs/training_check.json`) and the one-time `src/prepare_continuation.py` with its tests were removed in the 2026-11-30 cleanup; they remain available at Git tag `pre-cleanup`. Normal training never depended on them, and their earlier local artifacts under `outputs/` are unchanged. The remaining 43 synthetic tests pass with the existing environment:
+The early development checks (`src/check_data.py`, `src/check_model.py`, `src/check_training.py`, `configs/training_check.json`) and the one-time `src/prepare_continuation.py` with its tests were removed in the 2026-11-30 cleanup; they remain available at Git tag `pre-cleanup`. Normal training never depended on them, and their earlier local artifacts under `outputs/` are unchanged. After cleanup step 2, 28 synthetic tests in five modules (`test_data`, `test_model`, `test_train`, `test_evaluate`, `test_evaluate_team`) pass with the existing environment:
 
 ```powershell
 & .\.venv\Scripts\python.exe -m unittest discover -s tests -v
